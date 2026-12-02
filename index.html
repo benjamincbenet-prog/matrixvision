@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Matrix Vision</title>
+  <link rel="manifest" href="manifest.webmanifest" />
+  <meta name="theme-color" content="#000000" />
+  <style>
+    html, body { margin: 0; height: 100%; background: #000; color: #3f6; font-family: ui-monospace, Menlo, Consolas, monospace; overflow: hidden; }
+    canvas { display: block; }
+    #ui { position: fixed; inset: auto 0 0 0; padding: 24px 16px 32px; text-align: center; background: linear-gradient(transparent, rgba(0,0,0,.85)); }
+    h1 { margin: 0 0 6px; font-size: 22px; letter-spacing: .3em; text-shadow: 0 0 12px #3f6; }
+    p { margin: 4px 0 14px; color: #8c9; font-size: 13px; }
+    button { font: inherit; font-size: 16px; letter-spacing: .2em; color: #000; background: #3f6; border: 0; padding: 14px 28px; border-radius: 4px; cursor: pointer; box-shadow: 0 0 24px #3f6a; }
+    button:disabled { background: #244; color: #6a8; box-shadow: none; cursor: default; }
+  </style>
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+    }
+  }
+  </script>
+</head>
+<body>
+  <div id="ui">
+    <h1>MATRIX VISION</h1>
+    <p id="status">Checking for mixed-reality support…</p>
+    <button id="enter" disabled>ENTER THE MATRIX</button>
+  </div>
+  <script type="module" src="main.js"></script>
+</body>
+</html>
