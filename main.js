@@ -51,6 +51,7 @@ const shared = {
   uTint: { value: new THREE.Vector3(0.12, 1.0, 0.38) }, // code colour
   uShift: { value: 0 },             // 0 off, 1 cycle, 2 rainbow, 3 glitch (RGB split)
   uShiftSpeed: { value: 1 },
+  uProximity: { value: 1 },         // brighten anything within ~1 m (for walking around)
 };
 
 const MATRIX_GLSL = /* glsl */ `
@@ -58,7 +59,7 @@ uniform float uTime, uGrid, uCell, uScan, uBoost;
 uniform vec3 uOrigin;
 uniform sampler2D uAtlas;
 uniform vec3 uTint;
-uniform float uShift, uShiftSpeed;
+uniform float uShift, uShiftSpeed, uProximity;
 
 float h21(vec2 p) {
   vec3 p3 = fract(vec3(p.xyx) * 0.1031);
@@ -134,7 +135,14 @@ vec3 matrixCodeN(vec3 wp, vec3 n) {
   c *= uBoost > 1.0 ? 1.6 : 1.0;
 
   // Distance falloff.
-  c *= mix(1.0, 0.3, smoothstep(2.5, 9.0, distance(wp, cameraPosition)));
+  float camDist = distance(wp, cameraPosition);
+  c *= mix(1.0, 0.3, smoothstep(2.5, 9.0, camDist));
+
+  // Proximity: fill in nearby surfaces so obstacles stand out (not on your own hands).
+  if (uProximity > 0.5 && uBoost <= 1.0) {
+    float near = 1.0 - smoothstep(0.35, 1.3, camDist);
+    c += tint * near * (0.16 + 0.6 * glyph);
+  }
 
   // Reveal wave emanating from the viewer.
   float d = distance(wp, uOrigin);
@@ -188,8 +196,8 @@ const depthUniforms = {
   uCodeOn: { value: 1 },
   uEdgeOn: { value: 1 },
   uEdgeStrength: { value: 0.4 },
-  uEdgeThresh: { value: 0.125 },
-  uEdgeWidth: { value: 2 },
+  uEdgeTex: { value: null },
+  uBias: { value: 0 },
   uEdgeColor: { value: new THREE.Color() },
 };
 const depthMat = new THREE.ShaderMaterial({
@@ -201,7 +209,8 @@ const depthMat = new THREE.ShaderMaterial({
     uniform float uLayer;
     uniform vec4 uViewport;
     uniform mat4 uInvProj, uProj, uCamWorld;
-    uniform float uCodeOn, uEdgeOn, uEdgeStrength, uEdgeThresh, uEdgeWidth;
+    uniform sampler2DArray uEdgeTex;
+    uniform float uCodeOn, uEdgeOn, uEdgeStrength, uBias;
     uniform vec3 uEdgeColor;
 
     vec3 viewPos(vec2 uv) {
@@ -226,23 +235,19 @@ const depthMat = new THREE.ShaderMaterial({
       float dist = length(vp);
       vec3 c = uCodeOn > 0.5 ? matrixCodeN(wp, n) : vec3(0.0);
 
-      // Glowing outline wherever depth jumps (silhouettes of people/objects).
+      // Outlines from the edge pre-pass (smoothly filtered, so not blocky).
       float edge = 0.0;
       if (uEdgeOn > 0.5) {
-        vec2 e = uEdgeWidth / vec2(textureSize(uDepth, 0).xy);
-        vec3 ex1 = viewPos(uv + vec2(e.x, 0.0)), ex0 = viewPos(uv - vec2(e.x, 0.0));
-        vec3 ey1 = viewPos(uv + vec2(0.0, e.y)), ey0 = viewPos(uv - vec2(0.0, e.y));
-        float jump = max(max(abs(ex1.z - vp.z), abs(ex0.z - vp.z)), max(abs(ey1.z - vp.z), abs(ey0.z - vp.z)));
-        edge = smoothstep(uEdgeThresh * 0.5, uEdgeThresh * 1.5, jump / max(-vp.z, 0.3));
+        edge = texture(uEdgeTex, vec3(uv, uLayer)).r;
         edge *= uEdgeStrength * mix(1.0, 0.3, smoothstep(2.5, 9.0, dist));
         if (uCodeOn > 0.5 && distance(wp, uOrigin) > uScan) edge = 0.0;
       }
       c += shiftColor(uEdgeColor, wp) * edge;
       if (uCodeOn < 0.5 && edge < 0.01) discard;   // code off: outlines only
 
-      // Push the depth back a little so the (cleaner) room mesh wins on static
-      // surfaces and the live layer only shows what sticks out in front of it.
-      vec3 pushed = vp * (1.0 + (0.05 + 0.02 * dist) / dist);
+      // With the room scan on, push depth back a little so the (cleaner) room
+      // mesh wins on static surfaces and live depth shows what sticks out.
+      vec3 pushed = vp * (1.0 + uBias * (0.05 + 0.02 * dist) / dist);
       vec4 clip = uProj * vec4(pushed, 1.0);
       gl_FragDepth = clamp(clip.z / clip.w * 0.5 + 0.5, 0.0, 1.0);
       gl_FragColor = vec4(c, 1.0);
@@ -266,14 +271,114 @@ depthMesh.onBeforeRender = (r, s, cam) => {
 };
 
 // ---------------------------------------------------------------------------
+// Edge pre-pass: finds edges once per frame at depth-map resolution and stores
+// them in a linearly filtered texture, so outlines come out smooth.
+//  - silhouettes: the near side of a depth jump (people, furniture against walls)
+//  - corners: creases where flat surfaces meet. 1/depth is linear across a flat
+//    surface, so its second difference spikes at a crease.
+// ---------------------------------------------------------------------------
+const EDGE_RES = 512;
+const edgeRT = new THREE.WebGLArrayRenderTarget(EDGE_RES, EDGE_RES, 2, { depthBuffer: false });
+edgeRT.texture.minFilter = edgeRT.texture.magFilter = THREE.LinearFilter;
+edgeRT.texture.generateMipmaps = false;
+depthUniforms.uEdgeTex.value = edgeRT.texture;
+const edgeUniforms = {
+  uDepth: { value: null },
+  uLayer: { value: 0 },
+  uNear: { value: 0.1 },
+  uFar: { value: 100 },
+  uThresh: { value: 0.125 },
+  uWidth: { value: 2 },
+  uCorners: { value: 1 },
+  uSize: { value: new THREE.Vector2(EDGE_RES, EDGE_RES) },
+};
+const edgeScene = new THREE.Scene();
+const edgeCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+const edgeQuad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.ShaderMaterial({
+  uniforms: edgeUniforms,
+  depthTest: false,
+  depthWrite: false,
+  vertexShader: /* glsl */ `void main() { gl_Position = vec4(position.xy, 0.0, 1.0); }`,
+  fragmentShader: /* glsl */ `
+    uniform sampler2DArray uDepth;
+    uniform float uLayer, uNear, uFar, uThresh, uWidth, uCorners;
+    uniform vec2 uSize;
+
+    float linZ(vec2 uv) {
+      float d = texture(uDepth, vec3(uv, uLayer)).r;
+      if (d <= 0.0 || d >= 0.9999) return 1e4;          // no data: treat as far away
+      float ndc = d * 2.0 - 1.0;
+      if (uFar < 0.0) return 2.0 * uNear / (1.0 - ndc);  // infinite far plane
+      return 2.0 * uNear * uFar / (uFar + uNear - ndc * (uFar - uNear));
+    }
+
+    // 1/depth averaged over 3 samples across the measuring direction (noise reduction).
+    float izAvg(vec2 uv, vec2 across) {
+      return (1.0 / linZ(uv) + 1.0 / linZ(uv + across) + 1.0 / linZ(uv - across)) / 3.0;
+    }
+
+    void main() {
+      vec2 uv = gl_FragCoord.xy / uSize;
+      float z = linZ(uv);
+      if (z > 1e3) { gl_FragColor = vec4(0.0); return; }
+      vec2 o = uWidth / vec2(textureSize(uDepth, 0).xy);
+
+      // Silhouette: a neighbour is noticeably farther away, so this pixel is the
+      // outline of whatever is in front.
+      float zx1 = linZ(uv + vec2(o.x, 0.0)), zx0 = linZ(uv - vec2(o.x, 0.0));
+      float zy1 = linZ(uv + vec2(0.0, o.y)), zy0 = linZ(uv - vec2(0.0, o.y));
+      float jump = (max(max(zx1, zx0), max(zy1, zy0)) - z) / z;
+      float e = smoothstep(uThresh * 0.5, uThresh * 1.5, min(jump, 10.0));
+
+      if (uCorners > 0.5) {
+        vec2 o2 = o * 1.5;
+        vec2 ax = vec2(0.0, o.y), ay = vec2(o.x, 0.0);
+        float ix = izAvg(uv, ax), iy = izAvg(uv, ay);
+        float xa = izAvg(uv + vec2(o2.x, 0.0), ax), xb = izAvg(uv - vec2(o2.x, 0.0), ax);
+        float ya = izAvg(uv + vec2(0.0, o2.y), ay), yb = izAvg(uv - vec2(0.0, o2.y), ay);
+        float cx = abs(xa + xb - 2.0 * ix) / ix;
+        float cy = abs(ya + yb - 2.0 * iy) / iy;
+        float ct = uThresh * 0.1;
+        float crease = smoothstep(ct * 0.5, ct * 1.5, max(cx, cy));
+        // Ignore "creases" that are really a nearby silhouette (avoids halos / double lines).
+        float wide = max(max(abs(xa - ix), abs(xb - ix)) / ix, max(abs(ya - iy), abs(yb - iy)) / iy);
+        crease *= 1.0 - smoothstep(0.08, 0.12, wide);
+        e = max(e, crease * 0.8);
+      }
+      gl_FragColor = vec4(e, 0.0, 0.0, 1.0);
+    }`,
+}));
+edgeQuad.frustumCulled = false;
+edgeScene.add(edgeQuad);
+
+function renderEdges(depthTex, near, far, layers) {
+  edgeUniforms.uDepth.value = depthTex;
+  edgeUniforms.uNear.value = near;
+  edgeUniforms.uFar.value = Number.isFinite(far) ? far : -1;
+  const prevTarget = renderer.getRenderTarget();
+  const xrOn = renderer.xr.enabled;
+  renderer.xr.enabled = false;                 // plain offscreen render, not stereo
+  for (let l = 0; l < layers; l++) {
+    edgeUniforms.uLayer.value = l;
+    renderer.setRenderTarget(edgeRT, l);
+    renderer.render(edgeScene, edgeCam);
+  }
+  renderer.xr.enabled = xrOn;
+  renderer.setRenderTarget(prevTarget);        // back to the headset's framebuffer
+}
+
+// ---------------------------------------------------------------------------
 // Settings (shared by the in-headset panel and the desktop drawer; remembered).
 // mode: 'matrix' = reality hidden, 'overlay' = code over passthrough,
 //       'off'    = no code, passthrough only (plus outlines if edges are on).
 // ---------------------------------------------------------------------------
 const SETTINGS_SPEC = [
   { key: 'mode', label: 'MODE', type: 'choice', options: [['matrix', 'MATRIX'], ['overlay', 'OVERLAY'], ['off', 'OFF']] },
-  { key: 'depth', label: 'LIVE DEPTH', type: 'toggle' },
+  { key: 'passthrough', label: 'PASSTHROUGH', type: 'range', min: 0, max: 10, step: 1 },
+  { key: 'proximity', label: 'PROXIMITY GLOW', type: 'toggle' },
+  { key: 'room', label: 'ROOM SCAN', type: 'toggle' },
   { key: 'edges', label: 'EDGES', type: 'toggle' },
+  { key: 'corners', label: 'CORNER EDGES', type: 'toggle' },
   { key: 'edgeStrength', label: 'EDGE STRENGTH', type: 'range', min: 1, max: 10, step: 1 },
   { key: 'edgeSensitivity', label: 'EDGE SENSITIVITY', type: 'range', min: 1, max: 10, step: 1 },
   { key: 'edgeWidth', label: 'EDGE THICKNESS', type: 'range', min: 1, max: 5, step: 1 },
@@ -284,8 +389,8 @@ const SETTINGS_SPEC = [
   { key: 'shiftSpeed', label: 'SHIFT SPEED', type: 'range', min: 1, max: 10, step: 1 },
 ];
 const DEFAULTS = {
-  mode: 'matrix', depth: true, edges: true,
-  edgeStrength: 4, edgeSensitivity: 2, edgeWidth: 2, edgeColor: 'green', glyph: 40,
+  mode: 'matrix', passthrough: 3, proximity: true, room: false, edges: true, corners: true,
+  edgeStrength: 6, edgeSensitivity: 2, edgeWidth: 2, edgeColor: 'green', glyph: 40,
   codeColor: 'green', colorShift: 'off', shiftSpeed: 3,
 };
 const CODE_COLORS = {
@@ -296,7 +401,10 @@ const SHIFT_MODES = { off: 0, cycle: 1, rainbow: 2, glitch: 3 };
 const EDGE_COLORS = { green: 0x1fff61, white: 0xe8fff0, red: 0xff2a2a, cyan: 0x2ae8ff };
 const STORE_KEY = 'matrixvision.settings';
 const settings = { ...DEFAULTS };
-try { Object.assign(settings, JSON.parse(localStorage.getItem(STORE_KEY) || '{}')); } catch {}
+try {
+  const saved = JSON.parse(localStorage.getItem(STORE_KEY) || '{}');
+  for (const k of Object.keys(DEFAULTS)) if (k in saved) settings[k] = saved[k];
+} catch {}
 let lastCodeMode = settings.mode === 'off' ? 'matrix' : settings.mode;
 const settingsListeners = [];
 
@@ -306,26 +414,33 @@ function setSetting(key, value) {
   applySettings();
 }
 
-let appliedBlend = null;
+let blendApplied = false;
 function applySettings() {
   const codeOn = settings.mode !== 'off';
-  const additive = settings.mode !== 'matrix';
-  if (appliedBlend !== additive) {           // only recompile when blending changes
-    appliedBlend = additive;
+  if (!blendApplied) {
+    // All code is added on top of a black backdrop; the backdrop's opacity
+    // decides how much of the real world shows through.
+    blendApplied = true;
     for (const m of [roomMat, handMat, depthMat]) {
-      m.transparent = additive;
-      m.blending = additive ? THREE.AdditiveBlending : THREE.NormalBlending;
+      m.transparent = true;
+      m.blending = THREE.AdditiveBlending;
       m.needsUpdate = true;
     }
   }
   roomMat.visible = handMat.visible = codeOn;
-  backdrop.visible = settings.mode === 'matrix';
+  const blackout = settings.mode === 'matrix' ? 1 - settings.passthrough / 10 : 0;
+  backdrop.material.opacity = blackout;
+  backdrop.visible = blackout > 0;
+  roomGroup.visible = settings.room;
+  depthUniforms.uBias.value = settings.room ? 1 : 0;
   depthUniforms.uCodeOn.value = codeOn ? 1 : 0;
   depthUniforms.uEdgeOn.value = settings.edges ? 1 : 0;
   depthUniforms.uEdgeStrength.value = settings.edgeStrength * 0.1;
-  depthUniforms.uEdgeThresh.value = 0.25 / settings.edgeSensitivity;   // higher = more outlines
-  depthUniforms.uEdgeWidth.value = settings.edgeWidth;
   depthUniforms.uEdgeColor.value.setHex(EDGE_COLORS[settings.edgeColor] ?? EDGE_COLORS.green);
+  edgeUniforms.uThresh.value = 0.25 / settings.edgeSensitivity;   // higher = more outlines
+  edgeUniforms.uWidth.value = settings.edgeWidth;
+  edgeUniforms.uCorners.value = settings.corners ? 1 : 0;
+  shared.uProximity.value = settings.proximity ? 1 : 0;
   shared.uCell.value = settings.glyph / 1000;
   shared.uTint.value.fromArray(CODE_COLORS[settings.codeColor] ?? CODE_COLORS.green);
   shared.uShift.value = SHIFT_MODES[settings.colorShift] ?? 0;
@@ -336,7 +451,7 @@ function applySettings() {
 
 // Whether the live-depth pass has anything to draw this frame.
 function depthLayerWanted() {
-  return settings.depth && (settings.mode !== 'off' || settings.edges);
+  return settings.mode !== 'off' || settings.edges;
 }
 
 // ---------------------------------------------------------------------------
@@ -358,7 +473,7 @@ scene.add(camera);
 
 const backdrop = new THREE.Mesh(
   new THREE.SphereGeometry(60, 16, 8),
-  new THREE.MeshBasicMaterial({ color: 0x000000, side: THREE.BackSide, depthWrite: false })
+  new THREE.MeshBasicMaterial({ color: 0x000000, side: THREE.BackSide, depthWrite: false, transparent: true })
 );
 backdrop.renderOrder = -1;
 scene.add(backdrop);
@@ -498,14 +613,14 @@ let awaitingRoomCapture = false;
 // In-headset settings panel: point a controller or hand ray at it and pinch.
 // ---------------------------------------------------------------------------
 const panel = (() => {
-  const W = 1024, ROW = 92, TOP = 120, X0 = 470, X1 = 990;
+  const W = 1024, ROW = 78, TOP = 116, X0 = 470, X1 = 990;
   const H = TOP + SETTINGS_SPEC.length * ROW + 140;
   const c = document.createElement('canvas');
   c.width = W; c.height = H;
   const g = c.getContext('2d');
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
-  const width = 0.56;
+  const width = 0.6;
   const mesh = new THREE.Mesh(
     new THREE.PlaneGeometry(width, (width * H) / W),
     new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthTest: false })
@@ -534,7 +649,7 @@ const panel = (() => {
   function layout() {
     buttons = [];
     SETTINGS_SPEC.forEach((spec, i) => {
-      const y = TOP + i * ROW + 10, h = ROW - 20;
+      const y = TOP + i * ROW + 8, h = ROW - 16;
       if (spec.type === 'range') {
         buttons.push({ x: X0, y, w: 90, h, label: '-', act: () => step(spec, -1) });
         buttons.push({ x: X1 - 90, y, w: 90, h, label: '+', act: () => step(spec, +1) });
@@ -572,12 +687,12 @@ const panel = (() => {
       const cy = TOP + i * ROW + ROW / 2;
       g.textAlign = 'left';
       g.fillStyle = '#afd';
-      g.font = 'bold 32px monospace';
+      g.font = 'bold 30px monospace';
       g.fillText(spec.label, 40, cy);
       if (spec.type === 'range') {
         g.textAlign = 'center';
         g.fillStyle = '#fff';
-        g.font = 'bold 40px monospace';
+        g.font = 'bold 36px monospace';
         g.fillText(settings[spec.key] + (spec.unit || ''), (X0 + X1) / 2, cy);
       }
     });
@@ -590,7 +705,7 @@ const panel = (() => {
       g.strokeRect(b.x, b.y, b.w, b.h);
       g.fillStyle = on ? '#012' : '#dfe';
       g.textAlign = 'center';
-      g.font = `bold ${Math.min(38, Math.floor(b.w / (b.label.length * 0.64)))}px monospace`;
+      g.font = `bold ${Math.min(34, Math.floor(b.w / (b.label.length * 0.64)))}px monospace`;
       g.fillText(b.label, b.x + b.w / 2, b.y + b.h / 2 + 2);
     });
     tex.needsUpdate = true;
@@ -735,7 +850,7 @@ function buildPreviewRoom() {
 // Simulated depth sensor for the preview: ray-casts a walking figure on the CPU
 // into the same kind of 2-layer depth texture the Quest provides.
 const simDepth = (() => {
-  const W = 192, H = 108;
+  const W = 256, H = 144;
   const data = new Float32Array(W * H * 2);
   const tex = new THREE.DataArrayTexture(data, W, H, 2);
   tex.format = THREE.RedFormat;
@@ -764,6 +879,33 @@ const simDepth = (() => {
     return t2 > 0 ? t2 : Infinity;
   }
 
+  // Axis-aligned box [cx, cy, cz, sx, sy, sz]; works from inside (room) or outside.
+  function box(o, d, cx, cy, cz, sx, sy, sz) {
+    let tmin = -Infinity, tmax = Infinity;
+    const oc = [o.x - cx, o.y - cy, o.z - cz], dd = [d.x, d.y, d.z], h = [sx / 2, sy / 2, sz / 2];
+    for (let k = 0; k < 3; k++) {
+      const inv = 1 / dd[k];
+      let t1 = (-h[k] - oc[k]) * inv, t2 = (h[k] - oc[k]) * inv;
+      if (t1 > t2) [t1, t2] = [t2, t1];
+      tmin = Math.max(tmin, t1);
+      tmax = Math.min(tmax, t2);
+    }
+    if (tmax < tmin || tmax < 0) return Infinity;
+    return tmin > 0 ? tmin : tmax;
+  }
+  // Same layout as buildPreviewRoom().
+  const boxes = [
+    [0, 1.5, 0, 7, 3, 7],                 // room (seen from inside)
+    [0.6, 0.375, -1.6, 1.6, 0.75, 0.9],   // table
+    [-1.8, 0.225, 1.2, 2.2, 0.45, 0.9],   // sofa seat
+    [-1.8, 0.7, 1.6, 2.2, 0.5, 0.2],      // sofa back
+    [1.1, 0.95, -1.6, 0.15, 0.4, 0.15],   // lamp
+  ];
+  const fixedCaps = [
+    [2.2, 0.25, 1.8, 2.2, 1.55, 1.8, 0.25],   // column
+    [2.2, 2.0, 1.8, 2.2, 2.0, 1.8, 0.35],     // ball
+  ];
+
   function update(cam, time) {
     cam.updateMatrixWorld();
     // A figure pacing back and forth in front of the viewer, swinging arms and legs.
@@ -776,6 +918,7 @@ const simDepth = (() => {
     const sx = fz, sz = -fx;                              // sideways
     const sw = Math.sin(time * 3.2) * 0.28;
     const parts = [
+      ...fixedCaps,
       [px, 0.95, pz, px, 1.4, pz, 0.2],                                             // torso
       [px, 1.66, pz, px, 1.66, pz, 0.12],                                           // head
       [px + sx * 0.1, 0.9, pz + sz * 0.1, px + sx * 0.1 + fx * sw, 0.08, pz + sz * 0.1 + fz * sw, 0.08],
@@ -790,8 +933,9 @@ const simDepth = (() => {
         rd.set(nx, ny, 1).unproject(cam).sub(ro).normalize();
         let t = Infinity;
         for (const q of parts) t = Math.min(t, capsule(ro, rd, ...q));
+        for (const b of boxes) t = Math.min(t, box(ro, rd, ...b));
         let depth = 1;
-        if (t < 8) {
+        if (t < 20) {
           hit.copy(rd).multiplyScalar(t + (Math.random() - 0.5) * 0.01).add(ro); // a little sensor noise
           depth = v.copy(hit).project(cam).z * 0.5 + 0.5;
         }
@@ -831,7 +975,7 @@ async function init() {
   let ar = false;
   try { ar = !!navigator.xr && (await navigator.xr.isSessionSupported('immersive-ar')); } catch {}
   if (ar) {
-    statusEl.textContent = 'Pinch / trigger: Matrix ↔ Overlay. Grip: code on/off. Hold pinch or B/Y: settings.';
+    statusEl.textContent = 'Live depth turns everything you see into code. Pinch: Matrix ↔ Overlay. Grip: code on/off. Hold pinch or B/Y: settings.';
     enterBtn.disabled = false;
   } else {
     statusEl.textContent = 'Desktop preview. Drag to look around. Open on a Quest 3 to enter mixed reality.';
@@ -866,7 +1010,6 @@ enterBtn.addEventListener('click', async () => {
     session.addEventListener('end', () => {
       document.getElementById('ui').style.display = '';
       panel.close();
-      preview.visible = true;
       for (const [, rec] of tracked) { roomGroup.remove(rec.obj); rec.obj.geometry.dispose(); }
       tracked.clear();
       roomGroup.userData.lastCount = 0;
@@ -885,13 +1028,17 @@ renderer.setAnimationLoop((t, frame) => {
 
   if (frame) {
     const refSpace = renderer.xr.getReferenceSpace();
-    const count = syncDetected(frame, refSpace);
+    const count = settings.room ? syncDetected(frame, refSpace) : 0;
     // Live depth: take over three.js's depth texture, disable its built-in occlusion pass.
     const depthTex = renderer.xr.getDepthTexture();
     const occluder = renderer.xr.getDepthSensingMesh();
     if (occluder) occluder.visible = false;
     depthUniforms.uDepth.value = depthTex;
     depthMesh.visible = !!depthTex && depthLayerWanted();
+    if (depthMesh.visible && settings.edges) {
+      const xrCam = renderer.xr.getCamera();
+      renderEdges(depthTex, xrCam.near, xrCam.far, 2);
+    }
     codifyBodyParts();
     checkHolds(now);
     pollButtons(frame.session);
@@ -900,16 +1047,20 @@ renderer.setAnimationLoop((t, frame) => {
     if (now - scanStart < 50) shared.uOrigin.value.copy(camPos);
     backdrop.position.copy(camPos);
 
-    if (!warnedNoRoom && count === 0 && now - sessionStart > 4000) {
-      warnedNoRoom = true;
-      const canCapture = !!frame.session.initiateRoomCapture;
-      awaitingRoomCapture = canCapture;
-      const second = canCapture ? 'pinch to scan your space' : 'run Space Setup in Quest settings';
-      hud.show([depthTex ? 'NO ROOM SCAN // LIVE DEPTH ONLY' : 'NO ROOM SCAN FOUND', second], 10);
+    if (!warnedNoRoom && now - sessionStart > 4000) {
+      if (!depthTex) {
+        warnedNoRoom = true;
+        hud.show(['LIVE DEPTH NOT AVAILABLE', settings.room ? 'showing room scan only' : 'turn on ROOM SCAN in settings'], 10);
+      } else if (settings.room && count === 0) {
+        warnedNoRoom = true;
+        const canCapture = !!frame.session.initiateRoomCapture;
+        awaitingRoomCapture = canCapture;
+        hud.show(['NO ROOM SCAN FOUND', canCapture ? 'pinch to scan your space' : 'run Space Setup in Quest settings'], 10);
+      }
     }
     if (count > 0 && awaitingRoomCapture) awaitingRoomCapture = false;
     // Restart the reveal wave when geometry first appears.
-    if (count > 0 && roomGroup.userData.lastCount === 0) {
+    if (settings.room && count > 0 && roomGroup.userData.lastCount === 0) {
       scanStart = now;
       shared.uOrigin.value.copy(camPos);
     }
@@ -920,9 +1071,11 @@ renderer.setAnimationLoop((t, frame) => {
     camera.rotation.set(pitch, yaw, 0, 'YXZ');
     shared.uOrigin.value.set(0, 1.6, 0);
     if (shared.uScan.value > 40) scanStart = now - 40000 / 3;
+    preview.visible = settings.room;   // the preview room stands in for a room scan
     simDepth.update(camera, now / 1000);
     depthUniforms.uDepth.value = simDepth.tex;
     depthMesh.visible = depthLayerWanted();
+    if (depthMesh.visible && settings.edges) renderEdges(simDepth.tex, camera.near, camera.far, 1);
   }
   hud.update(now);
   renderer.render(scene, camera);

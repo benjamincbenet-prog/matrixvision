@@ -3,17 +3,18 @@
 This is a mixed-reality WebXR app. It turns your room into falling green "digital rain" on the Quest 3.
 
 ## How it works
-- It uses **WebXR mesh detection** to get the room scan that Quest builds during Space Setup. If no scan exists, it falls back to the detected planes.
-- A shader draws the code on every surface:
-  - The code is placed by world position, so it stays fixed to your walls, floor, ceiling and furniture.
-  - On walls the rain falls down. Each column has its own speed and trail length, and the glyphs flicker.
-- **Live depth sensing:** the headset's depth sensor shows the code on things the room scan doesn't have, such as people, pets and furniture that has moved.
-  - Each depth pixel is turned back into a 3D position and gets the same rain.
-  - Silhouette edges glow.
-  - The depth layer is pushed back about 5 cm, so the cleaner room mesh wins on walls and only things that stick out in front of it come from live depth.
-  - If there's no room scan, live depth alone still draws your surroundings, up to about 5 m away.
+- **Everything comes from live depth.** The headset's depth sensor sees whatever is in front of you each frame: walls, furniture, people, pets and things you've moved.
+  - Each depth pixel is turned back into a 3D position, and a shader draws falling code on it.
+  - The code is placed by world position, so it stays fixed to surfaces as you move. On walls the rain falls down. Each column has its own speed and trail length, and the glyphs flicker.
+- **Edges** are found in a separate pass at depth-map resolution and smoothed, so outlines come out clean rather than blocky. There are two kinds:
+  - **Silhouettes:** the outline of anything in front of something else, such as people, chairs or door frames.
+  - **Corners:** creases where flat surfaces meet, such as wall corners, the edge between floor and wall, and table edges. Depth readings are averaged before this check, so sensor noise doesn't make flat surfaces sparkle.
+- **Built for walking around:**
+  - **Passthrough** lets a dimmed view of the real room show through behind the code.
+  - **Proximity glow** fills in anything within about a metre, so obstacles stand out.
+- **Room scan (optional):** this uses the scan Quest makes during Space Setup. It adds code beyond the depth sensor's range (about 5 m) and is steadier on walls. When it's on, live depth only draws what sticks out in front of the scan.
 - Your **hands and controllers** are rendered as code too, with finer and brighter glyphs.
-- When the session starts, the room is revealed by a wave of code that spreads out from where you stand.
+- When the session starts, a wave of code spreads out from where you stand and reveals the room.
 
 ## Controls
 | Input | Action |
@@ -29,8 +30,11 @@ These are remembered between sessions. In the desktop preview, the **SETTINGS** 
 | Setting | What it does |
 |---|---|
 | Mode | **Matrix**, **Overlay** or **Off**. Off means no code, just passthrough, plus outlines if edges are on. |
-| Live depth | Use the depth sensor, so people and moved objects show up |
-| Edges | Glowing outlines where depth jumps, such as around people and furniture edges |
+| Passthrough | In Matrix mode, how much of the real world shows through behind the code (0 = none, 10 = all). The default is 3. |
+| Proximity glow | Fill in surfaces within about a metre, so you don't walk into things |
+| Room scan | Also use the Space Setup room scan. It's off by default, so everything comes from live depth. |
+| Edges | Glowing outlines around people and objects |
+| Corner edges | Also outline creases, such as wall corners, steps and table edges |
 | Edge strength | How bright the outlines are (1–10) |
 | Edge sensitivity | How small a depth jump counts as an edge (1–10). Higher values outline more. |
 | Edge thickness | How wide the outlines are (1–5) |
@@ -41,7 +45,7 @@ These are remembered between sessions. In the desktop preview, the **SETTINGS** 
 | Shift speed | How fast colour shifts move (1–10) |
 
 ## Requirements
-- Quest 3 or 3S with **Space Setup** completed (Settings → Physical Space → Space Setup). If the app finds no scan, it offers to start one.
+- Quest 3 or 3S with an up-to-date Quest Browser (needed for WebXR depth sensing). Space Setup is only needed if you turn on Room Scan.
 - Use the Quest Browser and allow "spatial data" when it asks.
 - The page must be served over **HTTPS** or from `localhost`.
 
@@ -67,4 +71,4 @@ These are remembered between sessions. In the desktop preview, the **SETTINGS** 
 - Package it as a store app: wrap it as a PWA with Meta's PWA tooling, or port the shader to Unity and use the Passthrough Camera API.
 
 ## Safety
-With live depth, people and objects within about 5 m show up in Matrix mode. Depth sensing is low-resolution, though, and thin things can still be missed, such as chair legs and cables. Use Overlay mode when you're moving around.
+Live depth shows people and objects within about 5 m. Proximity glow and the default passthrough level of 3 make obstacles nearby easy to see. Depth sensing is low-resolution, though, so thin things such as cables and chair legs can still be missed. Raise **Passthrough** or switch to Overlay if you need to see more of the real world. Quest's own boundary still works as usual.
