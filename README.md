@@ -19,7 +19,26 @@ This is a mixed-reality WebXR app. It turns your room into falling green "digita
 | Input | Action |
 |---|---|
 | Pinch / trigger | Switch between **Matrix** (reality hidden, black void plus code) and **Overlay** (passthrough plus code) |
-| Grip | Change the glyph size |
+| Hold pinch / trigger (0.7 s), or **B / Y** | Open or close the **settings panel**. Point at it and pinch or pull the trigger to choose. |
+| Grip | Turn the **code on or off** (passthrough only, plus edge outlines if edges are on) |
+| **A / X** | Switch to the next colour-shift mode |
+
+## Settings
+These are remembered between sessions. In the desktop preview, the **SETTINGS** button top right opens the same options.
+
+| Setting | What it does |
+|---|---|
+| Mode | **Matrix**, **Overlay** or **Off**. Off means no code, just passthrough, plus outlines if edges are on. |
+| Live depth | Use the depth sensor, so people and moved objects show up |
+| Edges | Glowing outlines where depth jumps, such as around people and furniture edges |
+| Edge strength | How bright the outlines are (1–10) |
+| Edge sensitivity | How small a depth jump counts as an edge (1–10). Higher values outline more. |
+| Edge thickness | How wide the outlines are (1–5) |
+| Edge colour | Green, white, red or cyan |
+| Glyph size | 20–80 mm |
+| Code colour | Green, red, blue, amber or white |
+| Colour shift | **Off**; **Cycle**, where the whole scene slowly changes hue; **Rainbow**, where hue varies across the room and moves over time; or **Glitch**, where the RGB channels split, with occasional bursts |
+| Shift speed | How fast colour shifts move (1–10) |
 
 ## Requirements
 - Quest 3 or 3S with **Space Setup** completed (Settings → Physical Space → Space Setup). If the app finds no scan, it offers to start one.
@@ -42,7 +61,7 @@ This is a mixed-reality WebXR app. It turns your room into falling green "digita
 
 **Option B: host it anywhere with HTTPS.** For example, push the folder to GitHub Pages, Netlify or Cloudflare Pages. Then open the URL in the Quest Browser.
 
-**Desktop preview:** open the page in any desktop browser. It shows a simulated room, and you can drag to look around. A simulated depth sensor adds a figure walking back and forth, so you can see the live-depth layer without a headset.
+**Desktop preview:** open the page in any desktop browser. It shows a simulated room, and you can drag to look around. A simulated depth sensor adds a figure walking back and forth, so you can see the live-depth layer without a headset. To see the headset settings panel on desktop, add `?panel` to the URL.
 
 ## Ideas for next steps
 - Package it as a store app: wrap it as a PWA with Meta's PWA tooling, or port the shader to Unity and use the Passthrough Camera API.

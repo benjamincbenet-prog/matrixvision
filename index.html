@@ -14,6 +14,16 @@
     p { margin: 4px 0 14px; color: #8c9; font-size: 13px; }
     button { font: inherit; font-size: 16px; letter-spacing: .2em; color: #000; background: #3f6; border: 0; padding: 14px 28px; border-radius: 4px; cursor: pointer; box-shadow: 0 0 24px #3f6a; }
     button:disabled { background: #244; color: #6a8; box-shadow: none; cursor: default; }
+    #settings-toggle { position: fixed; top: 16px; right: 16px; font-size: 13px; padding: 10px 16px; z-index: 2; }
+    #settings { position: fixed; top: 62px; right: 16px; width: min(380px, calc(100vw - 32px)); max-height: calc(100vh - 220px); overflow-y: auto;
+      background: rgba(0, 14, 5, .92); border: 1px solid #2f8; border-radius: 8px; padding: 12px; z-index: 2; box-sizing: border-box; }
+    #settings .row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 0; border-bottom: 1px solid #0a3a1a; }
+    #settings span { font-size: 11px; color: #afd; letter-spacing: .08em; }
+    #settings .ctl { display: flex; gap: 4px; align-items: center; flex-wrap: wrap; justify-content: flex-end; }
+    #settings .ctl button { font-size: 11px; letter-spacing: .05em; padding: 6px 8px; background: transparent; color: #dfe; border: 1px solid #2f8; box-shadow: none; }
+    #settings .ctl button.on { background: #2f8; color: #012; }
+    #settings .ctl b { min-width: 56px; text-align: center; color: #fff; font-size: 13px; }
+    #settings .reset { width: 100%; margin-top: 10px; font-size: 11px; padding: 8px; background: transparent; color: #7b9; border: 1px solid #275; box-shadow: none; }
   </style>
   <script type="importmap">
   {

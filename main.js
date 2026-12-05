@@ -48,17 +48,36 @@ const shared = {
   uCell: { value: 0.04 },          // glyph size in metres
   uScan: { value: 0 },              // radius of the reveal wave
   uOrigin: { value: new THREE.Vector3(0, 1.6, 0) },
+  uTint: { value: new THREE.Vector3(0.12, 1.0, 0.38) }, // code colour
+  uShift: { value: 0 },             // 0 off, 1 cycle, 2 rainbow, 3 glitch (RGB split)
+  uShiftSpeed: { value: 1 },
 };
 
 const MATRIX_GLSL = /* glsl */ `
 uniform float uTime, uGrid, uCell, uScan, uBoost;
 uniform vec3 uOrigin;
 uniform sampler2D uAtlas;
+uniform vec3 uTint;
+uniform float uShift, uShiftSpeed;
 
 float h21(vec2 p) {
   vec3 p3 = fract(vec3(p.xyx) * 0.1031);
   p3 += dot(p3, p3.yzx + 33.33);
   return fract((p3.x + p3.y) * p3.z);
+}
+
+// Rotate a colour's hue around the grey axis.
+vec3 hueShift(vec3 c, float a) {
+  const vec3 k = vec3(0.57735);
+  float ca = cos(a);
+  return max(c * ca + cross(k, c) * sin(a) + k * dot(k, c) * (1.0 - ca), 0.0);
+}
+
+// Colour-shift modes: 1 = whole world cycles hue, 2 = rainbow across space.
+vec3 shiftColor(vec3 c, vec3 wp) {
+  if (uShift > 0.5 && uShift < 1.5) return hueShift(c, uTime * 0.25 * uShiftSpeed);
+  if (uShift > 1.5 && uShift < 2.5) return hueShift(c, uTime * 0.25 * uShiftSpeed + wp.y * 2.0 + (wp.x + wp.z) * 0.8);
+  return c;
 }
 
 vec3 matrixCodeN(vec3 wp, vec3 n) {
@@ -90,15 +109,28 @@ vec3 matrixCodeN(vec3 wp, vec3 n) {
   float rate = mix(0.3, 5.0, h21(cell + 3.7 + face));
   float tick = floor(uTime * rate + h21(cell) * 10.0);
   float gi = floor(h21(vec2(cell.x + tick * 17.0, cell.y + face * 31.0)) * uGrid * uGrid);
+  vec2 base = vec2(mod(gi, uGrid), uGrid - 1.0 - floor(gi / uGrid));
   vec2 pad = f * 0.8 + 0.1;
-  vec2 auv = vec2(mod(gi, uGrid) + pad.x, uGrid - 1.0 - floor(gi / uGrid) + pad.y) / uGrid;
   vec2 dx = dFdx(g) * 0.8 / uGrid, dy = dFdy(g) * 0.8 / uGrid;
-  float glyph = textureGrad(uAtlas, auv, dx, dy).r;
+  float glyph = textureGrad(uAtlas, (base + pad) / uGrid, dx, dy).r;
+  vec3 tint = shiftColor(uTint, wp);
+  float bright = lit * 1.5 + 0.06;
 
-  vec3 green = vec3(0.12, 1.0, 0.38);
-  vec3 c = green * glyph * (lit * 1.5 + 0.06);
-  c += vec3(0.8, 1.0, 0.85) * glyph * head * 1.2;
-  c += green * 0.015;                          // faint surface glow so shape reads
+  vec3 c = tint * glyph * bright;
+  c += mix(tint, vec3(1.0), 0.75) * glyph * head * 1.2;
+
+  if (uShift > 2.5) {
+    // Glitch: offset red / blue copies of each glyph (RGB split), with bursts.
+    float burst = step(0.9, h21(vec2(floor(uTime * 6.0 * uShiftSpeed), face + cell.y * 0.01)));
+    float amt = (0.07 + 0.3 * burst) * (0.6 + 0.4 * sin(uTime * uShiftSpeed * 1.7 + cell.y * 0.3));
+    vec2 off = vec2(amt, amt * 0.3 * burst);
+    float gr = textureGrad(uAtlas, (base + clamp(pad + off, 0.0, 1.0)) / uGrid, dx, dy).r;
+    float gb = textureGrad(uAtlas, (base + clamp(pad - off, 0.0, 1.0)) / uGrid, dx, dy).r;
+    float k = (bright + head) * (1.0 + burst);
+    c += vec3(1.0, 0.08, 0.15) * max(gr - glyph, 0.0) * k;
+    c += vec3(0.1, 0.35, 1.0) * max(gb - glyph, 0.0) * k;
+  }
+  c += tint * 0.015;                           // faint surface glow so shape reads
   c *= uBoost > 1.0 ? 1.6 : 1.0;
 
   // Distance falloff.
@@ -107,7 +139,7 @@ vec3 matrixCodeN(vec3 wp, vec3 n) {
   // Reveal wave emanating from the viewer.
   float d = distance(wp, uOrigin);
   float ring = exp(-pow((d - uScan) * 5.0, 2.0));
-  c = (d < uScan ? c : vec3(0.0)) + green * ring * (0.25 + glyph);
+  c = (d < uScan ? c : vec3(0.0)) + tint * ring * (0.25 + glyph);
   return c;
 }
 
@@ -153,6 +185,12 @@ const depthUniforms = {
   uInvProj: { value: new THREE.Matrix4() },
   uProj: { value: new THREE.Matrix4() },
   uCamWorld: { value: new THREE.Matrix4() },
+  uCodeOn: { value: 1 },
+  uEdgeOn: { value: 1 },
+  uEdgeStrength: { value: 0.4 },
+  uEdgeThresh: { value: 0.125 },
+  uEdgeWidth: { value: 2 },
+  uEdgeColor: { value: new THREE.Color() },
 };
 const depthMat = new THREE.ShaderMaterial({
   uniforms: depthUniforms,
@@ -163,6 +201,8 @@ const depthMat = new THREE.ShaderMaterial({
     uniform float uLayer;
     uniform vec4 uViewport;
     uniform mat4 uInvProj, uProj, uCamWorld;
+    uniform float uCodeOn, uEdgeOn, uEdgeStrength, uEdgeThresh, uEdgeWidth;
+    uniform vec3 uEdgeColor;
 
     vec3 viewPos(vec2 uv) {
       float d = texture(uDepth, vec3(uv, uLayer)).r;
@@ -183,14 +223,22 @@ const depthMat = new THREE.ShaderMaterial({
       vec3 n = normalize(mat3(uCamWorld) * normalize(cross(x1 - x0, y1 - y0)));
       vec3 wp = (uCamWorld * vec4(vp, 1.0)).xyz;
 
-      vec3 c = matrixCodeN(wp, n);
+      float dist = length(vp);
+      vec3 c = uCodeOn > 0.5 ? matrixCodeN(wp, n) : vec3(0.0);
 
       // Glowing outline wherever depth jumps (silhouettes of people/objects).
-      float jump = max(max(abs(x1.z - vp.z), abs(x0.z - vp.z)), max(abs(y1.z - vp.z), abs(y0.z - vp.z)));
-      float edge = smoothstep(0.06, 0.2, jump / max(-vp.z, 0.3));
-      float dist = length(vp);
-      c += vec3(0.12, 1.0, 0.38) * edge * 0.35 * (distance(wp, uOrigin) < uScan ? 1.0 : 0.0)
-           * mix(1.0, 0.3, smoothstep(2.5, 9.0, dist));
+      float edge = 0.0;
+      if (uEdgeOn > 0.5) {
+        vec2 e = uEdgeWidth / vec2(textureSize(uDepth, 0).xy);
+        vec3 ex1 = viewPos(uv + vec2(e.x, 0.0)), ex0 = viewPos(uv - vec2(e.x, 0.0));
+        vec3 ey1 = viewPos(uv + vec2(0.0, e.y)), ey0 = viewPos(uv - vec2(0.0, e.y));
+        float jump = max(max(abs(ex1.z - vp.z), abs(ex0.z - vp.z)), max(abs(ey1.z - vp.z), abs(ey0.z - vp.z)));
+        edge = smoothstep(uEdgeThresh * 0.5, uEdgeThresh * 1.5, jump / max(-vp.z, 0.3));
+        edge *= uEdgeStrength * mix(1.0, 0.3, smoothstep(2.5, 9.0, dist));
+        if (uCodeOn > 0.5 && distance(wp, uOrigin) > uScan) edge = 0.0;
+      }
+      c += shiftColor(uEdgeColor, wp) * edge;
+      if (uCodeOn < 0.5 && edge < 0.01) discard;   // code off: outlines only
 
       // Push the depth back a little so the (cleaner) room mesh wins on static
       // surfaces and the live layer only shows what sticks out in front of it.
@@ -217,16 +265,78 @@ depthMesh.onBeforeRender = (r, s, cam) => {
   depthMat.uniformsNeedUpdate = true;
 };
 
-// Mode: 'matrix' hides reality (black void), 'overlay' adds code over passthrough.
-let mode = 'matrix';
-function applyMode() {
-  const overlay = mode === 'overlay';
-  for (const m of [roomMat, handMat, depthMat]) {
-    m.transparent = overlay;
-    m.blending = overlay ? THREE.AdditiveBlending : THREE.NormalBlending;
-    m.needsUpdate = true;
+// ---------------------------------------------------------------------------
+// Settings (shared by the in-headset panel and the desktop drawer; remembered).
+// mode: 'matrix' = reality hidden, 'overlay' = code over passthrough,
+//       'off'    = no code, passthrough only (plus outlines if edges are on).
+// ---------------------------------------------------------------------------
+const SETTINGS_SPEC = [
+  { key: 'mode', label: 'MODE', type: 'choice', options: [['matrix', 'MATRIX'], ['overlay', 'OVERLAY'], ['off', 'OFF']] },
+  { key: 'depth', label: 'LIVE DEPTH', type: 'toggle' },
+  { key: 'edges', label: 'EDGES', type: 'toggle' },
+  { key: 'edgeStrength', label: 'EDGE STRENGTH', type: 'range', min: 1, max: 10, step: 1 },
+  { key: 'edgeSensitivity', label: 'EDGE SENSITIVITY', type: 'range', min: 1, max: 10, step: 1 },
+  { key: 'edgeWidth', label: 'EDGE THICKNESS', type: 'range', min: 1, max: 5, step: 1 },
+  { key: 'edgeColor', label: 'EDGE COLOUR', type: 'choice', options: [['green', 'GREEN'], ['white', 'WHITE'], ['red', 'RED'], ['cyan', 'CYAN']] },
+  { key: 'glyph', label: 'GLYPH SIZE', type: 'range', min: 20, max: 80, step: 5, unit: ' MM' },
+  { key: 'codeColor', label: 'CODE COLOUR', type: 'choice', options: [['green', 'GRN'], ['red', 'RED'], ['blue', 'BLU'], ['amber', 'AMB'], ['white', 'WHT']] },
+  { key: 'colorShift', label: 'COLOUR SHIFT', type: 'choice', options: [['off', 'OFF'], ['cycle', 'CYCLE'], ['rainbow', 'RAINBOW'], ['glitch', 'GLITCH']] },
+  { key: 'shiftSpeed', label: 'SHIFT SPEED', type: 'range', min: 1, max: 10, step: 1 },
+];
+const DEFAULTS = {
+  mode: 'matrix', depth: true, edges: true,
+  edgeStrength: 4, edgeSensitivity: 2, edgeWidth: 2, edgeColor: 'green', glyph: 40,
+  codeColor: 'green', colorShift: 'off', shiftSpeed: 3,
+};
+const CODE_COLORS = {
+  green: [0.12, 1.0, 0.38], red: [1.0, 0.12, 0.1], blue: [0.15, 0.45, 1.0],
+  amber: [1.0, 0.62, 0.08], white: [0.85, 0.95, 1.0],
+};
+const SHIFT_MODES = { off: 0, cycle: 1, rainbow: 2, glitch: 3 };
+const EDGE_COLORS = { green: 0x1fff61, white: 0xe8fff0, red: 0xff2a2a, cyan: 0x2ae8ff };
+const STORE_KEY = 'matrixvision.settings';
+const settings = { ...DEFAULTS };
+try { Object.assign(settings, JSON.parse(localStorage.getItem(STORE_KEY) || '{}')); } catch {}
+let lastCodeMode = settings.mode === 'off' ? 'matrix' : settings.mode;
+const settingsListeners = [];
+
+function setSetting(key, value) {
+  settings[key] = value;
+  if (key === 'mode' && value !== 'off') lastCodeMode = value;
+  applySettings();
+}
+
+let appliedBlend = null;
+function applySettings() {
+  const codeOn = settings.mode !== 'off';
+  const additive = settings.mode !== 'matrix';
+  if (appliedBlend !== additive) {           // only recompile when blending changes
+    appliedBlend = additive;
+    for (const m of [roomMat, handMat, depthMat]) {
+      m.transparent = additive;
+      m.blending = additive ? THREE.AdditiveBlending : THREE.NormalBlending;
+      m.needsUpdate = true;
+    }
   }
-  backdrop.visible = !overlay;
+  roomMat.visible = handMat.visible = codeOn;
+  backdrop.visible = settings.mode === 'matrix';
+  depthUniforms.uCodeOn.value = codeOn ? 1 : 0;
+  depthUniforms.uEdgeOn.value = settings.edges ? 1 : 0;
+  depthUniforms.uEdgeStrength.value = settings.edgeStrength * 0.1;
+  depthUniforms.uEdgeThresh.value = 0.25 / settings.edgeSensitivity;   // higher = more outlines
+  depthUniforms.uEdgeWidth.value = settings.edgeWidth;
+  depthUniforms.uEdgeColor.value.setHex(EDGE_COLORS[settings.edgeColor] ?? EDGE_COLORS.green);
+  shared.uCell.value = settings.glyph / 1000;
+  shared.uTint.value.fromArray(CODE_COLORS[settings.codeColor] ?? CODE_COLORS.green);
+  shared.uShift.value = SHIFT_MODES[settings.colorShift] ?? 0;
+  shared.uShiftSpeed.value = settings.shiftSpeed / 3;
+  try { localStorage.setItem(STORE_KEY, JSON.stringify(settings)); } catch {}
+  settingsListeners.forEach((fn) => fn());
+}
+
+// Whether the live-depth pass has anything to draw this frame.
+function depthLayerWanted() {
+  return settings.depth && (settings.mode !== 'off' || settings.edges);
 }
 
 // ---------------------------------------------------------------------------
@@ -356,6 +466,7 @@ function syncDetected(frame, refSpace) {
 const handFactory = new XRHandModelFactory();
 const ctrlFactory = new XRControllerModelFactory();
 const bodyParts = [];
+const controllers = [];
 for (let i = 0; i < 2; i++) {
   const hand = renderer.xr.getHand(i);
   hand.add(handFactory.createHandModel(hand, 'mesh'));
@@ -366,9 +477,13 @@ for (let i = 0; i < 2; i++) {
   bodyParts.push(hand, grip);
 
   const ctrl = renderer.xr.getController(i);
-  ctrl.addEventListener('select', onSelect);   // trigger or pinch
-  ctrl.addEventListener('squeeze', onSqueeze); // grip button
+  ctrl.addEventListener('selectstart', onSelectStart); // trigger or pinch
+  ctrl.addEventListener('selectend', onSelectEnd);
+  ctrl.addEventListener('squeeze', toggleCode);         // grip button
+  ctrl.addEventListener('connected', () => (ctrl.userData.connected = true));
+  ctrl.addEventListener('disconnected', () => (ctrl.userData.connected = false));
   scene.add(ctrl);
+  controllers.push(ctrl);
 }
 
 function codifyBodyParts() {
@@ -377,26 +492,226 @@ function codifyBodyParts() {
   }
 }
 
-const densities = [0.04, 0.06, 0.025];
-let densityIdx = 0;
 let awaitingRoomCapture = false;
 
-function onSelect() {
+// ---------------------------------------------------------------------------
+// In-headset settings panel: point a controller or hand ray at it and pinch.
+// ---------------------------------------------------------------------------
+const panel = (() => {
+  const W = 1024, ROW = 92, TOP = 120, X0 = 470, X1 = 990;
+  const H = TOP + SETTINGS_SPEC.length * ROW + 140;
+  const c = document.createElement('canvas');
+  c.width = W; c.height = H;
+  const g = c.getContext('2d');
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  const width = 0.56;
+  const mesh = new THREE.Mesh(
+    new THREE.PlaneGeometry(width, (width * H) / W),
+    new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthTest: false })
+  );
+  mesh.renderOrder = 20;
+  mesh.visible = false;
+  scene.add(mesh);
+
+  // A pointer ray + dot on each controller / hand, shown while the panel is open.
+  const rayMat = new THREE.LineBasicMaterial({ color: 0x8dffb4, transparent: true, opacity: 0.8, depthTest: false });
+  const dotMat = new THREE.MeshBasicMaterial({ color: 0xdfffe8, depthTest: false });
+  for (const ctrl of controllers) {
+    const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3(0, 0, -1)]), rayMat);
+    const dot = new THREE.Mesh(new THREE.SphereGeometry(0.006, 12, 8), dotMat);
+    line.renderOrder = dot.renderOrder = 21;
+    line.visible = dot.visible = false;
+    ctrl.add(line, dot);
+    Object.assign(ctrl.userData, { line, dot, hover: -1 });
+  }
+
+  let buttons = [];
+  function step(spec, dir) {
+    const v = THREE.MathUtils.clamp(settings[spec.key] + dir * spec.step, spec.min, spec.max);
+    setSetting(spec.key, v);
+  }
+  function layout() {
+    buttons = [];
+    SETTINGS_SPEC.forEach((spec, i) => {
+      const y = TOP + i * ROW + 10, h = ROW - 20;
+      if (spec.type === 'range') {
+        buttons.push({ x: X0, y, w: 90, h, label: '-', act: () => step(spec, -1) });
+        buttons.push({ x: X1 - 90, y, w: 90, h, label: '+', act: () => step(spec, +1) });
+      } else {
+        const opts = spec.type === 'toggle' ? [[true, 'ON'], [false, 'OFF']] : spec.options;
+        const gap = 8, bw = (X1 - X0 - gap * (opts.length - 1)) / opts.length;
+        opts.forEach(([v, label], j) => buttons.push({
+          x: X0 + j * (bw + gap), y, w: bw, h, label,
+          active: () => settings[spec.key] === v,
+          act: () => setSetting(spec.key, v),
+        }));
+      }
+    });
+    buttons.push({ x: 40, y: H - 120, w: W - 80, h: 84, label: 'CLOSE', act: () => close() });
+  }
+  layout();
+
+  function draw() {
+    const hover = new Set(controllers.map((ctl) => ctl.userData.hover));
+    g.clearRect(0, 0, W, H);
+    g.fillStyle = 'rgba(0, 14, 5, 0.92)';
+    g.strokeStyle = '#2f8';
+    g.lineWidth = 4;
+    g.beginPath(); g.roundRect(2, 2, W - 4, H - 4, 24); g.fill(); g.stroke();
+    g.textBaseline = 'middle';
+    g.textAlign = 'left';
+    g.fillStyle = '#4f8';
+    g.font = 'bold 54px monospace';
+    g.fillText('SETTINGS', 40, 64);
+    g.textAlign = 'right';
+    g.fillStyle = '#7b9';
+    g.font = '24px monospace';
+    g.fillText('hold pinch or B/Y to close', W - 40, 64);
+    SETTINGS_SPEC.forEach((spec, i) => {
+      const cy = TOP + i * ROW + ROW / 2;
+      g.textAlign = 'left';
+      g.fillStyle = '#afd';
+      g.font = 'bold 32px monospace';
+      g.fillText(spec.label, 40, cy);
+      if (spec.type === 'range') {
+        g.textAlign = 'center';
+        g.fillStyle = '#fff';
+        g.font = 'bold 40px monospace';
+        g.fillText(settings[spec.key] + (spec.unit || ''), (X0 + X1) / 2, cy);
+      }
+    });
+    buttons.forEach((b, idx) => {
+      const on = b.active?.(), hov = hover.has(idx);
+      g.fillStyle = on ? '#2f8' : hov ? 'rgba(40,255,120,0.3)' : 'rgba(40,255,120,0.07)';
+      g.fillRect(b.x, b.y, b.w, b.h);
+      g.strokeStyle = hov ? '#dfe' : '#2f8';
+      g.lineWidth = hov ? 5 : 2;
+      g.strokeRect(b.x, b.y, b.w, b.h);
+      g.fillStyle = on ? '#012' : '#dfe';
+      g.textAlign = 'center';
+      g.font = `bold ${Math.min(38, Math.floor(b.w / (b.label.length * 0.64)))}px monospace`;
+      g.fillText(b.label, b.x + b.w / 2, b.y + b.h / 2 + 2);
+    });
+    tex.needsUpdate = true;
+  }
+
+  const raycaster = new THREE.Raycaster();
+  const rot = new THREE.Matrix4();
+  function hitTest(ctrl) {
+    rot.identity().extractRotation(ctrl.matrixWorld);
+    raycaster.ray.origin.setFromMatrixPosition(ctrl.matrixWorld);
+    raycaster.ray.direction.set(0, 0, -1).applyMatrix4(rot);
+    const hit = raycaster.intersectObject(mesh, false)[0];
+    if (!hit) return null;
+    const px = hit.uv.x * W, py = (1 - hit.uv.y) * H;
+    const idx = buttons.findIndex((b) => px >= b.x && px <= b.x + b.w && py >= b.y && py <= b.y + b.h);
+    return { idx, dist: hit.distance };
+  }
+
+  const head = new THREE.Vector3(), fwd = new THREE.Vector3();
+  function open(cam) {
+    cam.getWorldPosition(head);
+    cam.getWorldDirection(fwd);
+    fwd.y = 0;
+    if (fwd.lengthSq() < 1e-4) fwd.set(0, 0, -1);
+    fwd.normalize();
+    mesh.position.copy(head).addScaledVector(fwd, 0.8);
+    mesh.position.y -= 0.12;
+    mesh.lookAt(head.x, mesh.position.y, head.z);
+    mesh.visible = true;
+    draw();
+  }
+  function close() {
+    mesh.visible = false;
+    for (const ctrl of controllers) {
+      ctrl.userData.line.visible = ctrl.userData.dot.visible = false;
+      ctrl.userData.hover = -1;
+    }
+  }
+  function update() {
+    if (!mesh.visible) return;
+    let changed = false;
+    for (const ctrl of controllers) {
+      const ud = ctrl.userData;
+      const hit = ud.connected ? hitTest(ctrl) : null;
+      const idx = hit ? hit.idx : -1;
+      if (idx !== ud.hover) { ud.hover = idx; changed = true; }
+      const len = hit ? hit.dist : 1.5;
+      ud.line.visible = !!ud.connected;
+      ud.line.scale.set(1, 1, len);
+      ud.dot.visible = !!hit;
+      ud.dot.position.set(0, 0, -len);
+    }
+    if (changed) draw();
+  }
+  settingsListeners.push(() => mesh.visible && draw());
+  return {
+    isOpen: () => mesh.visible,
+    toggle: (cam) => (mesh.visible ? close() : open(cam)),
+    close,
+    update,
+    click(ctrl) {
+      const b = buttons[ctrl.userData.hover];
+      if (b) b.act();
+    },
+  };
+})();
+
+// ---------------------------------------------------------------------------
+// Input: short pinch/trigger = Matrix <-> Overlay (or press a panel button),
+// hold pinch/trigger = settings, grip = code on/off,
+// B/Y = settings, A/X = next colour-shift mode.
+// ---------------------------------------------------------------------------
+const HOLD_MS = 700;
+function onSelectStart(e) {
+  e.target.userData.pressT = performance.now();
+  e.target.userData.consumed = false;
+}
+function onSelectEnd(e) {
+  const ud = e.target.userData;
+  if (ud.pressT && !ud.consumed) shortPress(e.target);
+  ud.pressT = 0;
+}
+function checkHolds(now) {
+  for (const ctrl of controllers) {
+    const ud = ctrl.userData;
+    if (ud.pressT && !ud.consumed && now - ud.pressT > HOLD_MS) {
+      ud.consumed = true;
+      panel.toggle(renderer.xr.getCamera());
+    }
+  }
+}
+function shortPress(ctrl) {
+  if (panel.isOpen()) return panel.click(ctrl);
   const session = renderer.xr.getSession();
   if (awaitingRoomCapture && session?.initiateRoomCapture) {
     awaitingRoomCapture = false;
     session.initiateRoomCapture().catch(() => {});
     return;
   }
-  mode = mode === 'matrix' ? 'overlay' : 'matrix';
-  applyMode();
-  hud.show(mode === 'matrix' ? 'THE MATRIX' : 'OVERLAY // REALITY + CODE', 2);
+  setSetting('mode', settings.mode === 'matrix' ? 'overlay' : 'matrix');
+  hud.show(settings.mode === 'matrix' ? 'THE MATRIX' : 'OVERLAY // REALITY + CODE', 2);
 }
-
-function onSqueeze() {
-  densityIdx = (densityIdx + 1) % densities.length;
-  shared.uCell.value = densities[densityIdx];
-  hud.show(`GLYPH SIZE ${Math.round(densities[densityIdx] * 1000)} MM`, 2);
+function toggleCode() {
+  setSetting('mode', settings.mode === 'off' ? lastCodeMode : 'off');
+  hud.show(settings.mode === 'off' ? 'CODE OFF' : 'CODE ON', 1.5);
+}
+const prevButtons = new WeakMap();
+function pollButtons(session) {
+  for (const src of session.inputSources) {
+    const gp = src.gamepad;
+    if (!gp || src.hand) continue;
+    const prev = prevButtons.get(src) || [];
+    const now = gp.buttons.map((b) => b.pressed);
+    if (now[5] && !prev[5]) panel.toggle(renderer.xr.getCamera());          // B / Y
+    if (now[4] && !prev[4]) {                                               // A / X
+      const modes = Object.keys(SHIFT_MODES);
+      setSetting('colorShift', modes[(modes.indexOf(settings.colorShift) + 1) % modes.length]);
+      hud.show(`COLOUR SHIFT: ${settings.colorShift.toUpperCase()}`, 1.5);
+    }
+    prevButtons.set(src, now);
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -489,7 +804,7 @@ const simDepth = (() => {
 })();
 
 let yaw = 0, pitch = -0.15, dragging = false, lastX = 0, lastY = 0;
-addEventListener('pointerdown', (e) => { dragging = true; lastX = e.clientX; lastY = e.clientY; });
+renderer.domElement.addEventListener('pointerdown', (e) => { dragging = true; lastX = e.clientX; lastY = e.clientY; });
 addEventListener('pointerup', () => (dragging = false));
 addEventListener('pointermove', (e) => {
   if (!dragging) return;
@@ -516,7 +831,7 @@ async function init() {
   let ar = false;
   try { ar = !!navigator.xr && (await navigator.xr.isSessionSupported('immersive-ar')); } catch {}
   if (ar) {
-    statusEl.textContent = 'Uses your Quest room scan. Pinch / trigger: toggle reality. Grip: glyph size.';
+    statusEl.textContent = 'Pinch / trigger: Matrix ↔ Overlay. Grip: code on/off. Hold pinch or B/Y: settings.';
     enterBtn.disabled = false;
   } else {
     statusEl.textContent = 'Desktop preview. Drag to look around. Open on a Quest 3 to enter mixed reality.';
@@ -544,13 +859,13 @@ enterBtn.addEventListener('click', async () => {
     await renderer.xr.setSession(session);
     document.getElementById('ui').style.display = 'none';
     preview.visible = false;
-    mode = 'matrix';
-    applyMode();
+    applySettings();
     sessionStart = scanStart = performance.now();
     warnedNoRoom = false;
-    hud.show(['WAKE UP, NEO…', 'pinch: toggle reality   grip: glyph size'], 6);
+    hud.show(['WAKE UP, NEO…', 'pinch: reality   grip: code on/off   hold pinch: settings'], 6);
     session.addEventListener('end', () => {
       document.getElementById('ui').style.display = '';
+      panel.close();
       preview.visible = true;
       for (const [, rec] of tracked) { roomGroup.remove(rec.obj); rec.obj.geometry.dispose(); }
       tracked.clear();
@@ -576,8 +891,11 @@ renderer.setAnimationLoop((t, frame) => {
     const occluder = renderer.xr.getDepthSensingMesh();
     if (occluder) occluder.visible = false;
     depthUniforms.uDepth.value = depthTex;
-    depthMesh.visible = !!depthTex;
+    depthMesh.visible = !!depthTex && depthLayerWanted();
     codifyBodyParts();
+    checkHolds(now);
+    pollButtons(frame.session);
+    panel.update();
     renderer.xr.getCamera().getWorldPosition(camPos);
     if (now - scanStart < 50) shared.uOrigin.value.copy(camPos);
     backdrop.position.copy(camPos);
@@ -604,10 +922,65 @@ renderer.setAnimationLoop((t, frame) => {
     if (shared.uScan.value > 40) scanStart = now - 40000 / 3;
     simDepth.update(camera, now / 1000);
     depthUniforms.uDepth.value = simDepth.tex;
-    depthMesh.visible = true;
+    depthMesh.visible = depthLayerWanted();
   }
   hud.update(now);
   renderer.render(scene, camera);
 });
 
+// ---------------------------------------------------------------------------
+// Desktop settings drawer, generated from the same spec as the headset panel.
+// ---------------------------------------------------------------------------
+function buildDrawer() {
+  const toggle = document.createElement('button');
+  toggle.id = 'settings-toggle';
+  toggle.textContent = 'SETTINGS';
+  const box = document.createElement('div');
+  box.id = 'settings';
+  box.hidden = true;
+  toggle.onclick = () => (box.hidden = !box.hidden);
+  document.body.append(toggle, box);
+  const render = () => {
+    box.replaceChildren();
+    for (const spec of SETTINGS_SPEC) {
+      const row = document.createElement('div');
+      row.className = 'row';
+      const label = document.createElement('span');
+      label.textContent = spec.label;
+      const ctl = document.createElement('div');
+      ctl.className = 'ctl';
+      const btn = (text, active, fn) => {
+        const b = document.createElement('button');
+        b.textContent = text;
+        if (active) b.className = 'on';
+        b.onclick = fn;
+        ctl.append(b);
+      };
+      if (spec.type === 'range') {
+        btn('-', false, () => setSetting(spec.key, Math.max(spec.min, settings[spec.key] - spec.step)));
+        const v = document.createElement('b');
+        v.textContent = settings[spec.key] + (spec.unit || '');
+        ctl.append(v);
+        btn('+', false, () => setSetting(spec.key, Math.min(spec.max, settings[spec.key] + spec.step)));
+      } else {
+        const opts = spec.type === 'toggle' ? [[true, 'ON'], [false, 'OFF']] : spec.options;
+        for (const [val, text] of opts) btn(text, settings[spec.key] === val, () => setSetting(spec.key, val));
+      }
+      row.append(label, ctl);
+      box.append(row);
+    }
+    const reset = document.createElement('button');
+    reset.className = 'reset';
+    reset.textContent = 'RESET TO DEFAULTS';
+    reset.onclick = () => { Object.assign(settings, DEFAULTS); lastCodeMode = 'matrix'; applySettings(); };
+    box.append(reset);
+  };
+  settingsListeners.push(render);
+  render();
+}
+
+buildDrawer();
+applySettings();
 init();
+// Debug: ?panel shows the headset settings panel in the desktop preview.
+if (new URLSearchParams(location.search).has('panel')) setTimeout(() => panel.toggle(camera), 300);
