@@ -372,26 +372,36 @@ function renderEdges(depthTex, near, far, layers) {
 // mode: 'matrix' = reality hidden, 'overlay' = code over passthrough,
 //       'off'    = no code, passthrough only (plus outlines if edges are on).
 // ---------------------------------------------------------------------------
+// Each setting belongs to a tab of the settings panel.
+const SETTINGS_TABS = ['VIEW', 'EDGES', 'CAMERA', 'CODE'];
 const SETTINGS_SPEC = [
-  { key: 'mode', label: 'MODE', type: 'choice', options: [['matrix', 'MATRIX'], ['overlay', 'OVERLAY'], ['off', 'OFF']] },
-  { key: 'passthrough', label: 'PASSTHROUGH', type: 'range', min: 0, max: 10, step: 1 },
-  { key: 'proximity', label: 'PROXIMITY GLOW', type: 'toggle' },
-  { key: 'room', label: 'ROOM SCAN', type: 'toggle' },
-  { key: 'edges', label: 'EDGES', type: 'toggle' },
-  { key: 'corners', label: 'CORNER EDGES', type: 'toggle' },
-  { key: 'edgeStrength', label: 'EDGE STRENGTH', type: 'range', min: 1, max: 10, step: 1 },
-  { key: 'edgeSensitivity', label: 'EDGE SENSITIVITY', type: 'range', min: 1, max: 10, step: 1 },
-  { key: 'edgeWidth', label: 'EDGE THICKNESS', type: 'range', min: 1, max: 5, step: 1 },
-  { key: 'edgeColor', label: 'EDGE COLOUR', type: 'choice', options: [['green', 'GREEN'], ['white', 'WHITE'], ['red', 'RED'], ['cyan', 'CYAN']] },
-  { key: 'glyph', label: 'GLYPH SIZE', type: 'range', min: 20, max: 80, step: 5, unit: ' MM' },
-  { key: 'codeColor', label: 'CODE COLOUR', type: 'choice', options: [['green', 'GRN'], ['red', 'RED'], ['blue', 'BLU'], ['amber', 'AMB'], ['white', 'WHT']] },
-  { key: 'colorShift', label: 'COLOUR SHIFT', type: 'choice', options: [['off', 'OFF'], ['cycle', 'CYCLE'], ['rainbow', 'RAINBOW'], ['glitch', 'GLITCH']] },
-  { key: 'shiftSpeed', label: 'SHIFT SPEED', type: 'range', min: 1, max: 10, step: 1 },
+  { tab: 'VIEW', key: 'mode', label: 'MODE', type: 'choice', options: [['vision', 'VISION'], ['matrix', 'MATRIX'], ['overlay', 'OVERLAY'], ['off', 'OFF']] },
+  { tab: 'VIEW', key: 'passthrough', label: 'PASSTHROUGH', type: 'range', min: 0, max: 10, step: 1 },
+  { tab: 'VIEW', key: 'proximity', label: 'PROXIMITY GLOW', type: 'toggle' },
+  { tab: 'VIEW', key: 'room', label: 'ROOM SCAN', type: 'toggle' },
+  { tab: 'EDGES', key: 'edges', label: 'DEPTH EDGES', type: 'toggle' },
+  { tab: 'EDGES', key: 'corners', label: 'CORNER EDGES', type: 'toggle' },
+  { tab: 'EDGES', key: 'edgeStrength', label: 'EDGE STRENGTH', type: 'range', min: 1, max: 10, step: 1 },
+  { tab: 'EDGES', key: 'edgeSensitivity', label: 'EDGE SENSITIVITY', type: 'range', min: 1, max: 10, step: 1 },
+  { tab: 'EDGES', key: 'edgeWidth', label: 'EDGE THICKNESS', type: 'range', min: 1, max: 5, step: 1 },
+  { tab: 'EDGES', key: 'edgeColor', label: 'EDGE COLOUR', type: 'choice', options: [['green', 'GREEN'], ['white', 'WHITE'], ['red', 'RED'], ['cyan', 'CYAN']] },
+  { tab: 'CAMERA', key: 'camStrength', label: 'LINE STRENGTH', type: 'range', min: 1, max: 10, step: 1 },
+  { tab: 'CAMERA', key: 'camSensitivity', label: 'LINE SENSITIVITY', type: 'range', min: 1, max: 10, step: 1 },
+  { tab: 'CAMERA', key: 'camThickness', label: 'LINE THICKNESS', type: 'range', min: 1, max: 3, step: 1 },
+  { tab: 'CAMERA', key: 'camBg', label: 'BACKGROUND', type: 'range', min: 0, max: 10, step: 1 },
+  { tab: 'CAMERA', key: 'camFov', label: 'CAMERA FOV', type: 'range', min: 60, max: 130, step: 2, unit: '°' },
+  { tab: 'CAMERA', key: 'camOffX', label: 'OFFSET X', type: 'range', min: -20, max: 20, step: 1 },
+  { tab: 'CAMERA', key: 'camOffY', label: 'OFFSET Y', type: 'range', min: -20, max: 20, step: 1 },
+  { tab: 'CODE', key: 'glyph', label: 'GLYPH SIZE', type: 'range', min: 20, max: 80, step: 5, unit: ' MM' },
+  { tab: 'CODE', key: 'codeColor', label: 'CODE COLOUR', type: 'choice', options: [['green', 'GRN'], ['red', 'RED'], ['blue', 'BLU'], ['amber', 'AMB'], ['white', 'WHT']] },
+  { tab: 'CODE', key: 'colorShift', label: 'COLOUR SHIFT', type: 'choice', options: [['off', 'OFF'], ['cycle', 'CYCLE'], ['rainbow', 'RAINBOW'], ['glitch', 'GLITCH']] },
+  { tab: 'CODE', key: 'shiftSpeed', label: 'SHIFT SPEED', type: 'range', min: 1, max: 10, step: 1 },
 ];
 const DEFAULTS = {
-  mode: 'matrix', passthrough: 3, proximity: true, room: false, edges: true, corners: true,
+  mode: 'vision', passthrough: 3, proximity: true, room: false, edges: true, corners: true,
   edgeStrength: 6, edgeSensitivity: 2, edgeWidth: 2, edgeColor: 'green', glyph: 40,
   codeColor: 'green', colorShift: 'off', shiftSpeed: 3,
+  camStrength: 7, camSensitivity: 4, camThickness: 1, camBg: 4, camFov: 90, camOffX: 0, camOffY: 0,
 };
 const CODE_COLORS = {
   green: [0.12, 1.0, 0.38], red: [1.0, 0.12, 0.1], blue: [0.15, 0.45, 1.0],
@@ -399,13 +409,13 @@ const CODE_COLORS = {
 };
 const SHIFT_MODES = { off: 0, cycle: 1, rainbow: 2, glitch: 3 };
 const EDGE_COLORS = { green: 0x1fff61, white: 0xe8fff0, red: 0xff2a2a, cyan: 0x2ae8ff };
-const STORE_KEY = 'matrixvision.settings';
+const STORE_KEY = 'matrixvision.settings.v2';
 const settings = { ...DEFAULTS };
 try {
   const saved = JSON.parse(localStorage.getItem(STORE_KEY) || '{}');
   for (const k of Object.keys(DEFAULTS)) if (k in saved) settings[k] = saved[k];
 } catch {}
-let lastCodeMode = settings.mode === 'off' ? 'matrix' : settings.mode;
+let lastCodeMode = settings.mode === 'off' ? 'vision' : settings.mode;
 const settingsListeners = [];
 
 function setSetting(key, value) {
@@ -416,7 +426,10 @@ function setSetting(key, value) {
 
 let blendApplied = false;
 function applySettings() {
-  const codeOn = settings.mode !== 'off';
+  const vision = settings.mode === 'vision';
+  // Vision needs the camera; without it, fall back to depth outlines on black.
+  const visionFallback = vision && !cameraAvailable();
+  const codeOn = settings.mode === 'matrix' || settings.mode === 'overlay';
   if (!blendApplied) {
     // All code is added on top of a black backdrop; the backdrop's opacity
     // decides how much of the real world shows through.
@@ -428,13 +441,21 @@ function applySettings() {
     }
   }
   roomMat.visible = handMat.visible = codeOn;
-  const blackout = settings.mode === 'matrix' ? 1 - settings.passthrough / 10 : 0;
+  const blackout = settings.mode === 'matrix' ? 1 - settings.passthrough / 10 : vision ? 1 : 0;
   backdrop.material.opacity = blackout;
   backdrop.visible = blackout > 0;
   roomGroup.visible = settings.room;
   depthUniforms.uBias.value = settings.room ? 1 : 0;
   depthUniforms.uCodeOn.value = codeOn ? 1 : 0;
-  depthUniforms.uEdgeOn.value = settings.edges ? 1 : 0;
+  depthUniforms.uEdgeOn.value = (vision ? visionFallback : settings.edges) ? 1 : 0;
+  cameraMesh.visible = vision && !visionFallback;
+  cameraUniforms.uCStrength.value = settings.camStrength * 0.15;
+  cameraUniforms.uCThresh.value = 0.8 / settings.camSensitivity;
+  cameraUniforms.uCWidth.value = settings.camThickness;
+  cameraUniforms.uBg.value = settings.camBg / 4;
+  cameraUniforms.uCamFovTan.value = Math.tan(THREE.MathUtils.degToRad(settings.camFov / 2));
+  cameraUniforms.uCamOff.value.set(settings.camOffX / 100, settings.camOffY / 100);
+  cameraUniforms.uEdgeColor.value.setHex(EDGE_COLORS[settings.edgeColor] ?? EDGE_COLORS.green);
   depthUniforms.uEdgeStrength.value = settings.edgeStrength * 0.1;
   depthUniforms.uEdgeColor.value.setHex(EDGE_COLORS[settings.edgeColor] ?? EDGE_COLORS.green);
   edgeUniforms.uThresh.value = 0.25 / settings.edgeSensitivity;   // higher = more outlines
@@ -451,7 +472,7 @@ function applySettings() {
 
 // Whether the live-depth pass has anything to draw this frame.
 function depthLayerWanted() {
-  return settings.mode !== 'off' || settings.edges;
+  return depthUniforms.uCodeOn.value > 0.5 || depthUniforms.uEdgeOn.value > 0.5;
 }
 
 // ---------------------------------------------------------------------------
@@ -513,6 +534,208 @@ const hud = (() => {
   };
 })();
 hud.mesh.visible = false;
+
+// ---------------------------------------------------------------------------
+// VISION mode: edge-detect the headset's passthrough camera image.
+// Quest Browser exposes the two front cameras as ordinary webcams
+// (getUserMedia, "headset cameras" permission). Each eye samples its own camera,
+// so the effect stays stereo. No calibration is exposed, so the image is mapped
+// with a pinhole model whose FOV and offset are user-adjustable.
+// ---------------------------------------------------------------------------
+const cameraUniforms = {
+  ...shared,
+  uCamL: { value: null },
+  uCamR: { value: null },
+  uCamTexel: { value: new THREE.Vector2(1 / 1280, 1 / 960) },
+  uCamAspect: { value: 4 / 3 },
+  uCamFovTan: { value: 1 },
+  uCamOff: { value: new THREE.Vector2() },
+  uLayer: { value: 0 },
+  uViewport: { value: new THREE.Vector4(0, 0, 1, 1) },
+  uInvProj: { value: new THREE.Matrix4() },
+  uBg: { value: 1 },
+  uCStrength: { value: 1 },
+  uCThresh: { value: 0.2 },
+  uCWidth: { value: 1 },
+  uEdgeColor: { value: new THREE.Color(0x1fff61) },
+};
+const cameraMat = new THREE.ShaderMaterial({
+  uniforms: cameraUniforms,
+  transparent: true,          // sorts after the black backdrop
+  depthTest: false,
+  depthWrite: false,
+  vertexShader: /* glsl */ `void main() { gl_Position = vec4(position.xy, 0.0, 1.0); }`,
+  fragmentShader: MATRIX_GLSL + /* glsl */ `
+    uniform sampler2D uCamL, uCamR;
+    uniform vec2 uCamTexel, uCamOff;
+    uniform float uCamAspect, uCamFovTan, uLayer, uBg, uCStrength, uCThresh, uCWidth;
+    uniform vec4 uViewport;
+    uniform mat4 uInvProj;
+    uniform vec3 uEdgeColor;
+
+    float luma(vec2 uv) {
+      vec3 c = uLayer > 0.5 ? texture(uCamR, uv).rgb : texture(uCamL, uv).rgb;
+      return dot(c, vec3(0.299, 0.587, 0.114));
+    }
+
+    void main() {
+      // View ray for this pixel -> pinhole projection into the camera image.
+      vec2 suv = (gl_FragCoord.xy - uViewport.xy) / uViewport.zw;
+      vec4 v = uInvProj * vec4(suv * 2.0 - 1.0, 1.0, 1.0);
+      vec3 dir = normalize(v.xyz / v.w);
+      vec2 p = dir.xy / -dir.z;
+      vec2 uv = 0.5 + vec2(p.x, p.y * uCamAspect) / (2.0 * uCamFovTan) + uCamOff;
+      if (dir.z > 0.0 || any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0)))) {
+        gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0);
+        return;
+      }
+
+      // Sobel edge detection on brightness.
+      vec2 t = uCamTexel * uCWidth;
+      float tl = luma(uv + vec2(-t.x, t.y)), tc = luma(uv + vec2(0.0, t.y)), tr = luma(uv + t);
+      float ml = luma(uv - vec2(t.x, 0.0)),  mc = luma(uv),                 mr = luma(uv + vec2(t.x, 0.0));
+      float bl = luma(uv - t),               bc = luma(uv - vec2(0.0, t.y)), br = luma(uv + vec2(t.x, -t.y));
+      float gx = (tr + 2.0 * mr + br) - (tl + 2.0 * ml + bl);
+      float gy = (tl + 2.0 * tc + tr) - (bl + 2.0 * bc + br);
+      float edge = smoothstep(uCThresh * 0.5, uCThresh * 1.5, length(vec2(gx, gy)));
+
+      // Dim, grainy tinted image underneath, bright lines on top.
+      vec3 tint = shiftColor(uEdgeColor, dir * 3.0);
+      float grain = h21(gl_FragCoord.xy + fract(uTime * 7.3) * 251.0) - 0.5;
+      vec3 col = tint * uBg * (mc * 0.42 + grain * 0.05 + 0.015);
+      col += mix(tint, vec3(1.0), 0.35 * edge) * edge * uCStrength;
+      gl_FragColor = vec4(col, 1.0);
+    }`,
+});
+const cameraMesh = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), cameraMat);
+cameraMesh.frustumCulled = false;
+cameraMesh.renderOrder = 1;
+cameraMesh.visible = false;
+cameraMesh.onBeforeRender = (r, s, cam) => {
+  if (cam.viewport) cameraUniforms.uViewport.value.copy(cam.viewport);
+  else {
+    const size = r.getDrawingBufferSize(new THREE.Vector2());
+    cameraUniforms.uViewport.value.set(0, 0, size.x, size.y);
+  }
+  cameraUniforms.uLayer.value = cam.viewport && cam.viewport.x > 0 ? 1 : 0;
+  cameraUniforms.uInvProj.value.copy(cam.projectionMatrixInverse);
+  cameraMat.uniformsNeedUpdate = true;
+};
+scene.add(cameraMesh);
+
+// Headset (or desktop) cameras via getUserMedia.
+const cameraFeed = {
+  ready: false,
+  status: 'not started',
+  textures: [null, null],
+  async start(askPermission) {
+    try {
+      if (!navigator.mediaDevices?.getUserMedia) throw new Error('no camera API in this browser');
+      const listCams = async () => (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'videoinput');
+      let cams = await listCams();
+      if (!cams.some((d) => d.label)) {
+        if (!askPermission) { this.status = 'camera not allowed yet'; return false; }
+        const probe = await navigator.mediaDevices.getUserMedia({ video: true });  // permission prompt
+        probe.getTracks().forEach((tr) => tr.stop());
+        cams = await listCams();
+      }
+      // Quest: "camera 1, facing back" (left) and "camera 2, facing back" (right).
+      const back = cams.filter((d) => /back/i.test(d.label))
+        .sort((a, b) => a.label.localeCompare(b.label, undefined, { numeric: true }));
+      const chosen = back.length ? back.slice(0, 2) : cams.slice(0, 1);
+      if (!chosen.length) throw new Error('no cameras found');
+      const feeds = [];
+      for (const dev of chosen) {
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video: { deviceId: { exact: dev.deviceId }, width: { ideal: 1280 }, height: { ideal: 960 } },
+        });
+        const video = document.createElement('video');
+        Object.assign(video, { srcObject: stream, muted: true, playsInline: true });
+        await video.play();
+        feeds.push({ video, tex: new THREE.VideoTexture(video) });
+      }
+      const { video } = feeds[0];
+      cameraUniforms.uCamTexel.value.set(1 / video.videoWidth, 1 / video.videoHeight);
+      cameraUniforms.uCamAspect.value = video.videoWidth / video.videoHeight;
+      this.textures = [feeds[0].tex, (feeds[1] || feeds[0]).tex];
+      this.ready = true;
+      this.status = `${feeds.length === 2 ? 'stereo' : 'mono'} ${video.videoWidth}×${video.videoHeight}: ${chosen.map((d) => d.label).join(' + ')}`;
+      applySettings();
+      return true;
+    } catch (err) {
+      this.status = 'camera unavailable: ' + err.message;
+      return false;
+    }
+  },
+};
+
+// Desktop preview stand-in for the camera: a textured, lit render of the
+// preview room, so the VISION filter has a real-looking image to work on.
+const fakeCamera = (() => {
+  const rt = new THREE.WebGLRenderTarget(1280, 960);
+  const photoScene = new THREE.Scene();
+  photoScene.background = new THREE.Color(0x1a1a1a);
+  photoScene.add(new THREE.HemisphereLight(0xffffff, 0x404040, 1.6));
+  const sun = new THREE.DirectionalLight(0xffffff, 1.4);
+  sun.position.set(2, 3, 1);
+  photoScene.add(sun);
+  const canvasTex = (w, h, paint) => {
+    const c = document.createElement('canvas');
+    c.width = w; c.height = h;
+    paint(c.getContext('2d'), w, h);
+    const t = new THREE.CanvasTexture(c);
+    t.colorSpace = THREE.SRGBColorSpace;
+    return t;
+  };
+  const wallTex = canvasTex(1024, 512, (g, w, h) => {
+    g.fillStyle = '#d8d2c4'; g.fillRect(0, 0, w, h);
+    g.fillStyle = '#7a6a55'; g.fillRect(80, 120, 220, 160);           // picture frame
+    g.fillStyle = '#4a7aa8'; g.fillRect(95, 135, 190, 130);
+    g.fillStyle = '#334'; g.fillRect(420, 60, 140, 330);              // door
+    g.fillStyle = '#ccb'; g.fillRect(432, 72, 116, 306);
+    g.fillStyle = '#665'; g.beginPath(); g.arc(530, 230, 8, 0, 7); g.fill();
+    g.fillStyle = '#6b4f35'; g.fillRect(660, 180, 300, 14);            // shelf
+    for (let i = 0; i < 9; i++) { g.fillStyle = `hsl(${i * 40},45%,40%)`; g.fillRect(670 + i * 30, 110, 22, 70); }
+    g.fillStyle = '#222'; g.font = 'bold 40px sans-serif'; g.fillText('EXIT', 450, 40);
+  });
+  const floorTex = canvasTex(512, 512, (g, w, h) => {
+    for (let i = 0; i < 8; i++) { g.fillStyle = i % 2 ? '#8a6540' : '#7a5636'; g.fillRect(0, i * 64, w, 64); }
+    g.strokeStyle = '#4a3320'; g.lineWidth = 3;
+    for (let i = 0; i < 8; i++) { g.beginPath(); g.moveTo(((i * 137) % w), i * 64); g.lineTo(((i * 137) % w), i * 64 + 64); g.stroke(); }
+  });
+  wallTex.wrapS = THREE.RepeatWrapping;
+  wallTex.repeat.x = -1;   // walls are seen from inside the box, so un-mirror them
+  floorTex.wrapS = floorTex.wrapT = THREE.RepeatWrapping;
+  floorTex.repeat.set(4, 4);
+  const add = (geo, mat, x, y, z) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); photoScene.add(m); return m; };
+  const walls = new THREE.MeshLambertMaterial({ map: wallTex, side: THREE.BackSide });
+  add(new THREE.BoxGeometry(7, 3, 7), [walls, walls, new THREE.MeshLambertMaterial({ color: 0xeeeeee, side: THREE.BackSide }),
+    new THREE.MeshLambertMaterial({ map: floorTex, side: THREE.BackSide }), walls, walls], 0, 1.5, 0);
+  add(new THREE.BoxGeometry(1.6, 0.75, 0.9), new THREE.MeshLambertMaterial({ color: 0x9a7650 }), 0.6, 0.375, -1.6);
+  add(new THREE.BoxGeometry(2.2, 0.45, 0.9), new THREE.MeshLambertMaterial({ color: 0x55606e }), -1.8, 0.225, 1.2);
+  add(new THREE.BoxGeometry(2.2, 0.5, 0.2), new THREE.MeshLambertMaterial({ color: 0x4b5562 }), -1.8, 0.7, 1.6);
+  add(new THREE.BoxGeometry(0.15, 0.4, 0.15), new THREE.MeshLambertMaterial({ color: 0xf0e0a0 }), 1.1, 0.95, -1.6);
+  add(new THREE.CylinderGeometry(0.25, 0.25, 1.8, 32), new THREE.MeshLambertMaterial({ color: 0xaaaaaa }), 2.2, 0.9, 1.8);
+  add(new THREE.SphereGeometry(0.35, 32, 16), new THREE.MeshLambertMaterial({ color: 0xcc5533 }), 2.2, 2.0, 1.8);
+  const cam = new THREE.PerspectiveCamera(60, 4 / 3, 0.05, 50);
+  return {
+    texture: rt.texture,
+    render(from) {
+      cam.position.copy(from.position);
+      cam.quaternion.copy(from.quaternion);
+      const tanH = Math.tan(THREE.MathUtils.degToRad(settings.camFov / 2));
+      cam.fov = THREE.MathUtils.radToDeg(2 * Math.atan(tanH / cam.aspect));
+      cam.updateProjectionMatrix();
+      renderer.setRenderTarget(rt);
+      renderer.render(photoScene, cam);
+      renderer.setRenderTarget(null);
+    },
+  };
+})();
+
+function cameraAvailable() {
+  return cameraFeed.ready || !renderer.xr.isPresenting;   // preview always has the stand-in
+}
 
 // ---------------------------------------------------------------------------
 // Detected room geometry (WebXR mesh-detection + plane-detection)
@@ -613,8 +836,11 @@ let awaitingRoomCapture = false;
 // In-headset settings panel: point a controller or hand ray at it and pinch.
 // ---------------------------------------------------------------------------
 const panel = (() => {
-  const W = 1024, ROW = 78, TOP = 116, X0 = 470, X1 = 990;
-  const H = TOP + SETTINGS_SPEC.length * ROW + 140;
+  const W = 1024, ROW = 84, TOP = 116, X0 = 470, X1 = 990, TABS_H = 92;
+  const maxRows = Math.max(...SETTINGS_TABS.map((t) => SETTINGS_SPEC.filter((sp) => sp.tab === t).length));
+  const H = TOP + TABS_H + maxRows * ROW + 140;
+  let tab = SETTINGS_TABS[0];
+  const rows = () => SETTINGS_SPEC.filter((sp) => sp.tab === tab);
   const c = document.createElement('canvas');
   c.width = W; c.height = H;
   const g = c.getContext('2d');
@@ -648,8 +874,14 @@ const panel = (() => {
   }
   function layout() {
     buttons = [];
-    SETTINGS_SPEC.forEach((spec, i) => {
-      const y = TOP + i * ROW + 8, h = ROW - 16;
+    const tw = (W - 80 - 8 * (SETTINGS_TABS.length - 1)) / SETTINGS_TABS.length;
+    SETTINGS_TABS.forEach((t, j) => buttons.push({
+      x: 40 + j * (tw + 8), y: TOP, w: tw, h: TABS_H - 20, label: t,
+      active: () => tab === t,
+      act: () => { tab = t; layout(); draw(); },
+    }));
+    rows().forEach((spec, i) => {
+      const y = TOP + TABS_H + i * ROW + 8, h = ROW - 16;
       if (spec.type === 'range') {
         buttons.push({ x: X0, y, w: 90, h, label: '-', act: () => step(spec, -1) });
         buttons.push({ x: X1 - 90, y, w: 90, h, label: '+', act: () => step(spec, +1) });
@@ -683,8 +915,8 @@ const panel = (() => {
     g.fillStyle = '#7b9';
     g.font = '24px monospace';
     g.fillText('hold pinch or B/Y to close', W - 40, 64);
-    SETTINGS_SPEC.forEach((spec, i) => {
-      const cy = TOP + i * ROW + ROW / 2;
+    rows().forEach((spec, i) => {
+      const cy = TOP + TABS_H + i * ROW + ROW / 2;
       g.textAlign = 'left';
       g.fillStyle = '#afd';
       g.font = 'bold 30px monospace';
@@ -805,12 +1037,13 @@ function shortPress(ctrl) {
     session.initiateRoomCapture().catch(() => {});
     return;
   }
-  setSetting('mode', settings.mode === 'matrix' ? 'overlay' : 'matrix');
-  hud.show(settings.mode === 'matrix' ? 'THE MATRIX' : 'OVERLAY // REALITY + CODE', 2);
+  const views = ['vision', 'matrix', 'overlay'];
+  setSetting('mode', views[(views.indexOf(settings.mode) + 1) % views.length]);
+  hud.show({ vision: 'VISION', matrix: 'THE MATRIX', overlay: 'OVERLAY // REALITY + CODE' }[settings.mode], 2);
 }
 function toggleCode() {
   setSetting('mode', settings.mode === 'off' ? lastCodeMode : 'off');
-  hud.show(settings.mode === 'off' ? 'CODE OFF' : 'CODE ON', 1.5);
+  hud.show(settings.mode === 'off' ? 'EFFECT OFF' : 'EFFECT ON', 1.5);
 }
 const prevButtons = new WeakMap();
 function pollButtons(session) {
@@ -966,6 +1199,20 @@ addEventListener('resize', () => {
 // Session handling
 // ---------------------------------------------------------------------------
 const statusEl = document.getElementById('status');
+const camBtn = document.getElementById('camera');
+const camStatusEl = document.getElementById('camstatus');
+function showCamStatus() {
+  camStatusEl.textContent = 'Camera: ' + cameraFeed.status;
+  camBtn.hidden = cameraFeed.ready;
+  settingsListeners.forEach((fn) => fn());
+}
+// The camera must be allowed before entering: the permission prompt can't show in immersive mode.
+camBtn.addEventListener('click', async () => {
+  camBtn.disabled = true;
+  await cameraFeed.start(true);
+  camBtn.disabled = false;
+  showCamStatus();
+});
 const enterBtn = document.getElementById('enter');
 let scanStart = performance.now();
 let sessionStart = 0;
@@ -975,13 +1222,19 @@ async function init() {
   let ar = false;
   try { ar = !!navigator.xr && (await navigator.xr.isSessionSupported('immersive-ar')); } catch {}
   if (ar) {
-    statusEl.textContent = 'Live depth turns everything you see into code. Pinch: Matrix ↔ Overlay. Grip: code on/off. Hold pinch or B/Y: settings.';
+    statusEl.textContent = 'Press ALLOW CAMERA first for VISION mode. Pinch: switch view. Grip: effect on/off. Hold pinch or B/Y: settings.';
     enterBtn.disabled = false;
   } else {
     statusEl.textContent = 'Desktop preview. Drag to look around. Open on a Quest 3 to enter mixed reality.';
     enterBtn.textContent = 'MR NOT AVAILABLE';
   }
   buildPreviewRoom();
+  // If the camera was allowed on an earlier visit, start it straight away.
+  try {
+    const perm = await navigator.permissions?.query({ name: 'camera' });
+    if (perm?.state === 'granted') await cameraFeed.start(false);
+  } catch {}
+  showCamStatus();
 }
 
 enterBtn.addEventListener('click', async () => {
@@ -1006,10 +1259,15 @@ enterBtn.addEventListener('click', async () => {
     applySettings();
     sessionStart = scanStart = performance.now();
     warnedNoRoom = false;
-    hud.show(['WAKE UP, NEO…', 'pinch: reality   grip: code on/off   hold pinch: settings'], 6);
+    if (settings.mode === 'vision' && !cameraFeed.ready) {
+      hud.show(['CAMERA NOT ALLOWED // DEPTH OUTLINES ONLY', 'exit, press ALLOW CAMERA, enter again'], 8);
+    } else {
+      hud.show(['WAKE UP, NEO…', 'pinch: switch view   grip: on/off   hold pinch: settings'], 6);
+    }
     session.addEventListener('end', () => {
       document.getElementById('ui').style.display = '';
       panel.close();
+      applySettings();
       for (const [, rec] of tracked) { roomGroup.remove(rec.obj); rec.obj.geometry.dispose(); }
       tracked.clear();
       roomGroup.userData.lastCount = 0;
@@ -1025,6 +1283,19 @@ renderer.setAnimationLoop((t, frame) => {
   const now = performance.now();
   shared.uTime.value = now / 1000;
   shared.uScan.value = ((now - scanStart) / 1000) * 3.0; // 3 m/s reveal
+
+  // Camera images for VISION mode.
+  if (cameraMesh.visible) {
+    if (cameraFeed.ready) {
+      cameraUniforms.uCamL.value = cameraFeed.textures[0];
+      cameraUniforms.uCamR.value = cameraFeed.textures[1];
+    } else if (!frame) {
+      fakeCamera.render(camera);
+      cameraUniforms.uCamL.value = cameraUniforms.uCamR.value = fakeCamera.texture;
+      cameraUniforms.uCamTexel.value.set(1 / 1280, 1 / 960);
+      cameraUniforms.uCamAspect.value = 4 / 3;
+    }
+  }
 
   if (frame) {
     const refSpace = renderer.xr.getReferenceSpace();
@@ -1095,7 +1366,16 @@ function buildDrawer() {
   document.body.append(toggle, box);
   const render = () => {
     box.replaceChildren();
+    const camInfo = document.createElement('div');
+    camInfo.className = 'cam-status';
+    camInfo.textContent = 'Camera: ' + (cameraFeed.ready ? cameraFeed.status : `${cameraFeed.status} (preview uses a simulated camera)`);
+    box.append(camInfo);
     for (const spec of SETTINGS_SPEC) {
+      if (spec === SETTINGS_SPEC.find((sp) => sp.tab === spec.tab)) {
+        const head = document.createElement('h3');
+        head.textContent = spec.tab;
+        box.append(head);
+      }
       const row = document.createElement('div');
       row.className = 'row';
       const label = document.createElement('span');

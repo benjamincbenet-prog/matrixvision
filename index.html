@@ -14,6 +14,10 @@
     p { margin: 4px 0 14px; color: #8c9; font-size: 13px; }
     button { font: inherit; font-size: 16px; letter-spacing: .2em; color: #000; background: #3f6; border: 0; padding: 14px 28px; border-radius: 4px; cursor: pointer; box-shadow: 0 0 24px #3f6a; }
     button:disabled { background: #244; color: #6a8; box-shadow: none; cursor: default; }
+    #camera { margin-right: 8px; background: transparent; color: #3f6; border: 1px solid #3f6; box-shadow: none; }
+    #camstatus { margin: 10px 0 0; font-size: 11px; color: #7b9; }
+    #settings h3 { margin: 14px 0 4px; font-size: 12px; letter-spacing: .25em; color: #4f8; }
+    #settings .cam-status { font-size: 11px; color: #7b9; line-height: 1.4; }
     #settings-toggle { position: fixed; top: 16px; right: 16px; font-size: 13px; padding: 10px 16px; z-index: 2; }
     #settings { position: fixed; top: 62px; right: 16px; width: min(380px, calc(100vw - 32px)); max-height: calc(100vh - 220px); overflow-y: auto;
       background: rgba(0, 14, 5, .92); border: 1px solid #2f8; border-radius: 8px; padding: 12px; z-index: 2; box-sizing: border-box; }
@@ -38,7 +42,9 @@
   <div id="ui">
     <h1>MATRIX VISION</h1>
     <p id="status">Checking for mixed-reality support…</p>
+    <button id="camera">ALLOW CAMERA</button>
     <button id="enter" disabled>ENTER THE MATRIX</button>
+    <p id="camstatus"></p>
   </div>
   <script type="module" src="main.js"></script>
 </body>
